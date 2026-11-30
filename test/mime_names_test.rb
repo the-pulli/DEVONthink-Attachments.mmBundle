@@ -69,6 +69,28 @@ class MimeNamesTest < Minitest::Test
     assert_equal "Attachment.zip", DEVONthink.restore_filenames(attachments, RAW)[0][:filename]
   end
 
+  def test_restore_filenames_falls_back_to_extension
+    attachments = [{ filepath: "/tmp/Attachment.png", filename: "Attachment.png", mime: "application/octet-stream" }]
+
+    assert_equal "Bild ü.png", DEVONthink.restore_filenames(attachments, RAW)[0][:filename]
+  end
+
+  def test_stage_files_numbers_clashing_names
+    Dir.mktmpdir do |dir|
+      sources = %w[a b c].map do |sub|
+        FileUtils.mkdir_p(File.join(dir, sub))
+        File.join(dir, sub, "Attachment.pdf").tap { |path| File.write(path, sub) }
+      end
+      staging = File.join(dir, "staging")
+      Dir.mkdir(staging)
+      attachments = sources.map { |path| { filepath: path, filename: "Invoice.pdf" } }
+
+      DEVONthink.stage_files(attachments, staging)
+
+      assert_equal ["Invoice.pdf", "Invoice 2.pdf", "Invoice 3.pdf"], attachments.map { |a| File.basename(a[:filepath]) }
+    end
+  end
+
   def test_stage_files_copies_renamed_attachments
     Dir.mktmpdir do |dir|
       source = File.join(dir, "Attachment.pdf")

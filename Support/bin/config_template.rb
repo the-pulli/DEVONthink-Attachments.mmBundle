@@ -4,7 +4,7 @@
 # Your rules are MERGED with defaults: same keys override, others are kept.
 #
 # Default rules (for reference):
-#   filename_reject!: /signature|msg|encrypted|openpgp|smime\.p7s|asc/i
+#   filename_reject!: /\.(?:asc|msg|p7s)\z|signature|encrypted|openpgp/i
 #   mime_reject!: /pgp-encrypted/i
 #   mime_select!: /application/i
 

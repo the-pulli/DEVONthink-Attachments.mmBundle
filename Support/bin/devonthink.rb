@@ -8,7 +8,7 @@ require_relative "mime_names"
 module DEVONthink
   DEFAULTS = {
     rules: {
-      filename_reject!: /signature|msg|encrypted|openpgp|smime\.p7s|asc/i,
+      filename_reject!: /\.(?:asc|msg|p7s)\z|signature|encrypted|openpgp/i,
       mime_reject!: /pgp-encrypted/i,
       mime_select!: /application/i
     },
@@ -20,13 +20,13 @@ module DEVONthink
   CONFIG_PATH = "#{CONFIG_DIR}/rules.rb"
 
   class << self
-    def load_config
+    def load_config(path = CONFIG_PATH)
       config = { rules: DEFAULTS[:rules].dup }
       config[:delete_duplicate_record] = DEFAULTS[:delete_duplicate_record]
       config[:move_to_trash] = DEFAULTS[:move_to_trash]
 
-      if File.exist?(CONFIG_PATH)
-        user = eval(File.read(CONFIG_PATH)) # rubocop:disable Security/Eval
+      if File.exist?(path)
+        user = eval(File.read(path)) # rubocop:disable Security/Eval
         config[:rules].merge!(user[:rules]) if user[:rules]
         config[:delete_duplicate_record] = user[:delete_duplicate_record] if user.key?(:delete_duplicate_record)
         config[:move_to_trash] = user[:move_to_trash] if user.key?(:move_to_trash)
@@ -37,7 +37,7 @@ module DEVONthink
 
     def parse_attachments(mm_files_json, message_id)
       message_url = "message://%3c#{CGI.escape(message_id)}%3e"
-      JSON.parse(mm_files_json, symbolize_names: true).map do |f|
+      JSON.parse(mm_files_json.to_s.strip.empty? ? "[]" : mm_files_json, symbolize_names: true).map do |f|
         {
           filepath: f[:filePath],
           filename: File.basename(f[:filePath]),
@@ -49,7 +49,8 @@ module DEVONthink
 
     # MailMate names the parts of encrypted messages "Attachment.pdf"; replace
     # such generic names with the original ones from the raw message, matched in
-    # order by MIME type.
+    # order by MIME type, falling back to the file extension (MailMate may report
+    # application/octet-stream where the part says application/pdf).
     def restore_filenames(attachments, raw_message)
       return attachments unless attachments.any? { |a| generic_filename?(a[:filename]) }
 
@@ -58,10 +59,16 @@ module DEVONthink
         next unless generic_filename?(a[:filename])
 
         index = available.index { |p| p[:mime].casecmp?(a[:mime].to_s) }
+        index ||= available.index { |p| same_extension?(p[:filename], a[:filename]) }
         next unless index
 
         a[:filename] = available.delete_at(index)[:filename]
       end
+    end
+
+    def same_extension?(name, other)
+      extension = File.extname(name.to_s)
+      !extension.empty? && extension.casecmp?(File.extname(other.to_s))
     end
 
     def generic_filename?(filename)
@@ -74,11 +81,23 @@ module DEVONthink
       attachments.each do |a|
         next if a[:filename] == File.basename(a[:filepath])
 
-        target = File.join(dir, a[:filename])
-        target = File.join(dir, "#{File.basename(a[:filename], ".*")} #{rand(1000..9999)}#{File.extname(a[:filename])}") if File.exist?(target)
+        target = unique_path(dir, a[:filename])
         FileUtils.cp(a[:filepath], target)
         a[:filepath] = target
       end
+    end
+
+    # "Invoice.pdf", then "Invoice 2.pdf", "Invoice 3.pdf", ...
+    def unique_path(dir, filename)
+      base = File.basename(filename, ".*")
+      extension = File.extname(filename)
+      target = File.join(dir, filename)
+      counter = 1
+      while File.exist?(target)
+        counter += 1
+        target = File.join(dir, "#{base} #{counter}#{extension}")
+      end
+      target
     end
 
     def apply_rules(attachments, rules)
@@ -100,10 +119,23 @@ module DEVONthink
       end
     end
 
-    def build_substitutions(attachments, config)
+    # Writes the attachment list to a file the AppleScript reads, so filenames
+    # never have to be escaped into the script source.
+    def write_json(attachments, dir)
+      path = File.join(dir, "attachments.json")
+      File.write(path, JSON.generate(attachments))
+      path
+    end
+
+    # Quotes a string as an AppleScript string literal.
+    def applescript_string(value)
+      %("#{value.to_s.gsub(/[\\"]/) { |c| "\\#{c}" }}")
+    end
+
+    def build_substitutions(attachments, config, json_path)
       {
         "DEVONTHINK_DELETE_DUPLICATE_RECORD" => config[:delete_duplicate_record].to_s,
-        "DEVONTHINK_JSON" => JSON.generate(attachments).inspect,
+        "DEVONTHINK_JSON_PATH" => applescript_string(json_path),
         "DEVONTHINK_MOVE_TO_TRASH" => config[:move_to_trash].to_s,
         "DEVONTHINK_URL" => attachments.first[:url]
       }

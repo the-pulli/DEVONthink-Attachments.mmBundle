@@ -6,17 +6,15 @@ property ca : a reference to current application
 property NSData : a reference to ca's NSData
 property NSDictionary : a reference to ca's NSDictionary
 property NSJSONSerialization : a reference to ca's NSJSONSerialization
-property NSString : a reference to ca's NSString
-property NSUTF8StringEncoding : a reference to 4
 
-on parseJSON(theJson)
-  set theJSONString to (NSString's stringWithString:theJson)
-  set JSONdata to (theJSONString's dataUsingEncoding:NSUTF8StringEncoding)
+on readJSONFile(thePath)
+  set [JSONdata, E] to (NSData's dataWithContentsOfFile:thePath options:0 |error|:(reference))
+  if E ≠ missing value then error (E's localizedDescription() as text)
   set [elements, E] to (NSJSONSerialization's JSONObjectWithData:JSONdata options:0 |error|:(reference))
-  if E ≠ missing value then error E
+  if E ≠ missing value then error (E's localizedDescription() as text)
   tell elements to if its isKindOfClass:NSDictionary then return it as record
   elements as list
-end parseJSON
+end readJSONFile
 
 on cleanDuplicateRecord(theRecord)
   tell application id "DNtp"
@@ -41,7 +39,7 @@ end cleanDuplicateRecord
 try
     set currentStep to "parsing attachments"
     tell application id "DNtp"
-        set theAttachments to my parseJSON(DEVONTHINK_JSON)
+        set theAttachments to my readJSONFile(DEVONTHINK_JSON_PATH)
         repeat with theAttachment in theAttachments
             set currentStep to "importing " & (devonthinkFilename of theAttachment)
             set theRecord to import (devonthinkFilepath of theAttachment)

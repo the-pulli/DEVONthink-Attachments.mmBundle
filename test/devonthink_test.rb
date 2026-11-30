@@ -2,6 +2,8 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "open3"
+require "tmpdir"
 require_relative "../Support/bin/devonthink"
 
 class DEVONthinkTest < Minitest::Test
@@ -109,23 +111,64 @@ class DEVONthinkTest < Minitest::Test
     attachments = [{ url: "message://test123" }]
     config = { delete_duplicate_record: true, move_to_trash: false }
 
-    result = DEVONthink.build_substitutions(attachments, config)
+    result = DEVONthink.build_substitutions(attachments, config, "/tmp/x/attachments.json")
 
     assert_equal "true", result["DEVONTHINK_DELETE_DUPLICATE_RECORD"]
     assert_equal "false", result["DEVONTHINK_MOVE_TO_TRASH"]
     assert_equal "message://test123", result["DEVONTHINK_URL"]
-    assert_includes result["DEVONTHINK_JSON"], "message://test123"
+    assert_equal '"/tmp/x/attachments.json"', result["DEVONTHINK_JSON_PATH"]
+  end
+
+  def test_applescript_string_round_trips_special_characters
+    value = %(Preis "#{"\#{"}1}" \\ Ärger.pdf)
+
+    out, status = Open3.capture2("osascript", "-e", "return #{DEVONthink.applescript_string(value)}")
+
+    assert status.success?
+    assert_equal value, out.chomp
+  end
+
+  def test_applescript_reads_attachments_from_json_file
+    filename = %(Preis #{"\#{"}1} "Ärger".pdf)
+    template = File.read(File.expand_path("../Support/bin/devonthink.applescript", __dir__))
+    handlers = template[/\A.*?end readJSONFile\n/m]
+
+    Dir.mktmpdir do |dir|
+      path = DEVONthink.write_json([{ devonthinkFilename: filename }], dir)
+      script = "#{handlers}\nreturn devonthinkFilename of item 1 of my readJSONFile(#{DEVONthink.applescript_string(path)})"
+
+      out, status = Open3.capture2("osascript", "-e", script)
+
+      assert status.success?
+      assert_equal filename, out.chomp
+    end
+  end
+
+  def test_parse_attachments_handles_missing_files
+    assert_empty DEVONthink.parse_attachments("", "id@example.com")
+    assert_empty DEVONthink.parse_attachments(nil, "id@example.com")
   end
 
   def test_load_config_returns_defaults_when_no_user_config
-    # Skip if user has a config file
-    skip "User config exists" if File.exist?(DEVONthink::CONFIG_PATH)
-
-    config = DEVONthink.load_config
+    config = DEVONthink.load_config("/nonexistent/rules.rb")
 
     assert_equal DEVONthink::DEFAULTS[:delete_duplicate_record], config[:delete_duplicate_record]
     assert_equal DEVONthink::DEFAULTS[:move_to_trash], config[:move_to_trash]
     assert_equal DEVONthink::DEFAULTS[:rules].keys.sort, config[:rules].keys.sort
+  end
+
+  def test_load_config_merges_user_config
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "rules.rb")
+      File.write(path, "{ rules: { filename_reject!: /custom/i }, move_to_trash: false }")
+
+      config = DEVONthink.load_config(path)
+
+      assert_equal(/custom/i, config[:rules][:filename_reject!])
+      assert_equal DEVONthink::DEFAULTS[:rules][:mime_select!], config[:rules][:mime_select!]
+      assert_equal false, config[:move_to_trash]
+      assert_equal true, config[:delete_duplicate_record]
+    end
   end
 
   def test_default_rules_reject_common_signatures
@@ -140,5 +183,19 @@ class DEVONthinkTest < Minitest::Test
 
     assert_equal 1, result.length
     assert_equal "invoice.pdf", result[0][:filename]
+  end
+
+  def test_default_rules_keep_names_containing_asc_or_msg
+    attachments = %w[Rechnung_Pascal.pdf Mascot.pdf Gesamtmsg.pdf].map { |n| { filename: n, mime: "application/pdf" } }
+
+    result = DEVONthink.apply_rules(attachments, DEVONthink::DEFAULTS[:rules])
+
+    assert_equal %w[Rechnung_Pascal.pdf Mascot.pdf Gesamtmsg.pdf], result.map { |a| a[:filename] }
+  end
+
+  def test_default_rules_reject_signature_extensions
+    attachments = %w[msg.asc smime.p7s Mail.MSG].map { |n| { filename: n, mime: "application/octet-stream" } }
+
+    assert_empty DEVONthink.apply_rules(attachments, DEVONthink::DEFAULTS[:rules])
   end
 end
