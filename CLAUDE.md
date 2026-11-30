@@ -13,7 +13,7 @@ Commands/           → MailMate command definitions (Ctrl+A add, Ctrl+R rules, 
 Support/bin/        → Core logic
   add.rb            → Entry point: orchestrates the flow
   devonthink.rb     → DEVONthink module with all business logic
-  mime_names.rb     → Reads original attachment filenames from the raw message (gpg for PGP/MIME, optional)
+  mime_names.rb     → Reads original attachment filenames from the raw message (PGP/MIME via optional gpg, S/MIME via /usr/bin/security cms)
   config_template.rb → Template for new user config files
   open_rules.rb     → Creates config dir if needed, opens user's rules.rb
   update.rb         → Self-updater: checks GitHub release, confirms, replaces bundle

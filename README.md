@@ -22,11 +22,17 @@ MailMate sometimes hands attachments over with a generic name such as
 `Attachment.pdf`. The bundle then looks up the original filename in the raw
 message (plain Ruby, no extra tools) and imports the file under that name.
 
-For PGP/MIME-encrypted messages (e.g. mailbox.org Guard) the original names are
-inside the encrypted part. If [GnuPG](https://gnupg.org) is installed
-(`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/local/MacGPG2/bin` or `/usr/bin`)
-and can decrypt the message, the bundle uses it to read them. Without gpg, or if
-decryption fails, the attachment keeps MailMate's generic name.
+For encrypted or signed messages the original names are inside the protected
+part:
+
+- **S/MIME** (encrypted or opaque-signed): decoded with macOS' built-in
+  `security cms`, using the S/MIME identity in your Keychain. Nothing to install.
+- **PGP/MIME** (e.g. mailbox.org Guard): decrypted with [GnuPG](https://gnupg.org)
+  if it is installed (`/opt/homebrew/bin`, `/usr/local/bin`,
+  `/usr/local/MacGPG2/bin` or `/usr/bin`).
+
+If a message can't be decoded (no matching key, no gpg), the attachment keeps
+MailMate's generic name.
 
 ## Updating
 

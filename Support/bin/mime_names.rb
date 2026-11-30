@@ -7,8 +7,10 @@ require "open3"
 #
 # MailMate writes the parts of a PGP/MIME-encrypted message (e.g. mailbox.org
 # Guard) to disk as "Attachment.pdf", so MM_FILES carries no real name. The raw
-# message on stdin still holds it, inside the encrypted body, which is decrypted
-# with gpg when needed.
+# message on stdin still holds it, inside the encrypted body:
+# - PGP/MIME is decrypted with gpg, if installed.
+# - S/MIME (encrypted or opaque-signed) is decoded with macOS' own
+#   `security cms`, which uses the S/MIME identities in the Keychain.
 module MimeNames
   GPG_CANDIDATES = %w[
     /opt/homebrew/bin/gpg
@@ -16,6 +18,8 @@ module MimeNames
     /usr/local/MacGPG2/bin/gpg
     /usr/bin/gpg
   ].freeze
+  SECURITY = "/usr/bin/security"
+  SMIME_TYPES = %w[application/pkcs7-mime application/x-pkcs7-mime].freeze
 
   module_function
 
@@ -37,6 +41,12 @@ module MimeNames
     if type == "multipart/encrypted"
       decrypted = decrypt(body)
       return decrypted ? walk(decrypted, depth + 1) : []
+    end
+
+    if SMIME_TYPES.include?(type) && type_params["smime-type"].to_s.downcase != "certs-only"
+      der = headers["content-transfer-encoding"].to_s.match?(/base64/i) ? body.unpack1("m") : body
+      decoded = cms_decode(der)
+      return decoded ? walk(decoded, depth + 1) : []
     end
 
     if type.start_with?("multipart/")
@@ -155,6 +165,17 @@ module MimeNames
 
     out, _err, status = Open3.capture3(gpg, "--batch", "--quiet", "--decrypt", stdin_data: armored, binmode: true)
     status.success? ? out : nil
+  rescue StandardError
+    nil
+  end
+
+  # Decodes S/MIME enveloped (encrypted) or opaque-signed data. Decryption uses
+  # the matching identity from the Keychain; returns nil when none is available.
+  def cms_decode(der)
+    return nil if der.nil? || der.empty? || !File.executable?(SECURITY)
+
+    out, _err, status = Open3.capture3(SECURITY, "cms", "-D", stdin_data: der, binmode: true)
+    status.success? && !out.empty? ? out : nil
   rescue StandardError
     nil
   end

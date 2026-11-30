@@ -69,6 +69,36 @@ class MimeNamesTest < Minitest::Test
     assert_equal "Attachment.zip", DEVONthink.restore_filenames(attachments, RAW)[0][:filename]
   end
 
+  def test_reads_filenames_from_opaque_signed_smime
+    raw = File.binread(File.expand_path("fixtures/smime_signed.eml", __dir__))
+
+    assert_equal [{ mime: "application/pdf", filename: "Rechnung.pdf" }], MimeNames.attachments(raw)
+  end
+
+  def test_reads_filenames_from_encrypted_smime
+    raw = <<~EML.gsub("\n", "\r\n")
+      Content-Type: application/pkcs7-mime; smime-type=enveloped-data; name="smime.p7m"
+      Content-Transfer-Encoding: base64
+
+      ZW5jcnlwdGVk
+    EML
+    inner = "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"Vertrag.pdf\"\r\n\r\nJVBERi0=\r\n"
+    received = nil
+    original = MimeNames.method(:cms_decode)
+    MimeNames.define_singleton_method(:cms_decode) { |der| received = der; inner }
+
+    assert_equal ["Vertrag.pdf"], MimeNames.attachments(raw).map { |p| p[:filename] }
+    assert_equal "encrypted", received
+  ensure
+    MimeNames.define_singleton_method(:cms_decode, original)
+  end
+
+  def test_undecodable_smime_yields_no_names
+    raw = "Content-Type: application/pkcs7-mime; smime-type=enveloped-data\r\nContent-Transfer-Encoding: base64\r\n\r\nbm9wZQ==\r\n"
+
+    assert_empty MimeNames.attachments(raw)
+  end
+
   def test_restore_filenames_falls_back_to_extension
     attachments = [{ filepath: "/tmp/Attachment.png", filename: "Attachment.png", mime: "application/octet-stream" }]
 
