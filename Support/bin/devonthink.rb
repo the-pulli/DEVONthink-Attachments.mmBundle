@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
 require "cgi"
+require "fileutils"
 require "json"
+require_relative "mime_names"
 
 module DEVONthink
   DEFAULTS = {
@@ -42,6 +44,40 @@ module DEVONthink
           mime: f[:MIME],
           url: message_url
         }
+      end
+    end
+
+    # MailMate names the parts of encrypted messages "Attachment.pdf"; replace
+    # such generic names with the original ones from the raw message, matched in
+    # order by MIME type.
+    def restore_filenames(attachments, raw_message)
+      return attachments unless attachments.any? { |a| generic_filename?(a[:filename]) }
+
+      available = MimeNames.attachments(raw_message).select { |p| p[:filename] && !p[:filename].empty? }
+      attachments.each do |a|
+        next unless generic_filename?(a[:filename])
+
+        index = available.index { |p| p[:mime].casecmp?(a[:mime].to_s) }
+        next unless index
+
+        a[:filename] = available.delete_at(index)[:filename]
+      end
+    end
+
+    def generic_filename?(filename)
+      File.basename(filename.to_s, ".*").match?(/\Aattachment(?:[ _-]?\d+)?\z/i)
+    end
+
+    # Copies attachments whose name differs from their file on disk into dir, so
+    # DEVONthink imports them under the right filename.
+    def stage_files(attachments, dir)
+      attachments.each do |a|
+        next if a[:filename] == File.basename(a[:filepath])
+
+        target = File.join(dir, a[:filename])
+        target = File.join(dir, "#{File.basename(a[:filename], ".*")} #{rand(1000..9999)}#{File.extname(a[:filename])}") if File.exist?(target)
+        FileUtils.cp(a[:filepath], target)
+        a[:filepath] = target
       end
     end
 

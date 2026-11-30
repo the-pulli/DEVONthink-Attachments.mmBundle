@@ -1,0 +1,86 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "minitest/autorun"
+require "tmpdir"
+require_relative "../Support/bin/devonthink"
+
+class MimeNamesTest < Minitest::Test
+  RAW = <<~EML.gsub("\n", "\r\n")
+    From: a@example.com
+    Content-Type: multipart/mixed; boundary="outer"
+
+    --outer
+    Content-Type: text/plain; charset=utf-8
+
+    Hello
+    --outer
+    Content-Disposition: attachment;
+     filename="BESTELLUNG_2433924.pdf"
+    Content-Type: application/pdf
+
+    JVBERi0=
+    --outer
+    Content-Type: application/pdf; name="=?UTF-8?B?UmVjaG51bmcgw4RyZ2VyLnBkZg==?="
+    Content-Disposition: attachment
+
+    JVBERi0=
+    --outer
+    Content-Type: image/png
+    Content-Disposition: attachment; filename*=UTF-8''Bild%20%C3%BC.png
+
+    iVBO
+    --outer--
+  EML
+
+  def test_extracts_filenames_in_order
+    parts = MimeNames.attachments(RAW)
+
+    assert_equal ["BESTELLUNG_2433924.pdf", "Rechnung Ärger.pdf", "Bild ü.png"], parts.map { |p| p[:filename] }
+    assert_equal %w[application/pdf application/pdf image/png], parts.map { |p| p[:mime] }
+  end
+
+  def test_rfc2231_continuations
+    _, params = MimeNames.parse_header(%(attachment; filename*0*=UTF-8''Gro%C3%9F; filename*1="e Datei.pdf"))
+
+    assert_equal "Große Datei.pdf", params["filename"]
+  end
+
+  def test_garbage_returns_empty
+    assert_empty MimeNames.attachments("")
+    assert_empty MimeNames.attachments(nil)
+  end
+
+  def test_restore_filenames_replaces_generic_names_by_mime_order
+    attachments = [
+      { filepath: "/tmp/x/Attachment.pdf", filename: "Attachment.pdf", mime: "application/pdf" },
+      { filepath: "/tmp/y/Attachment 2.pdf", filename: "Attachment 2.pdf", mime: "application/pdf" },
+      { filepath: "/tmp/z/keep.png", filename: "keep.png", mime: "image/png" }
+    ]
+
+    result = DEVONthink.restore_filenames(attachments, RAW)
+
+    assert_equal ["BESTELLUNG_2433924.pdf", "Rechnung Ärger.pdf", "keep.png"], result.map { |a| a[:filename] }
+  end
+
+  def test_restore_filenames_keeps_generic_name_without_match
+    attachments = [{ filepath: "/tmp/Attachment.zip", filename: "Attachment.zip", mime: "application/zip" }]
+
+    assert_equal "Attachment.zip", DEVONthink.restore_filenames(attachments, RAW)[0][:filename]
+  end
+
+  def test_stage_files_copies_renamed_attachments
+    Dir.mktmpdir do |dir|
+      source = File.join(dir, "Attachment.pdf")
+      File.write(source, "pdf")
+      staging = File.join(dir, "staging")
+      Dir.mkdir(staging)
+      attachments = [{ filepath: source, filename: "Invoice.pdf" }]
+
+      DEVONthink.stage_files(attachments, staging)
+
+      assert_equal File.join(staging, "Invoice.pdf"), attachments[0][:filepath]
+      assert_equal "pdf", File.read(attachments[0][:filepath])
+    end
+  end
+end
